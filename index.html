@@ -2,54 +2,85 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Titulador de Vídeo</title>
 <style>
-  body { font-family: sans-serif; background:#111; color:#eee; margin:0; padding:12px; }
-  #stage { position:relative; width:640px; max-width:100%; aspect-ratio:4/3; background:#000;
-           overflow:hidden; user-select:none; -webkit-user-select:none; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#111; color:#eee;
+               font-family: sans-serif; touch-action: manipulation; }
+  body { display:flex; flex-direction:column; align-items:center; padding:8px; gap:8px; height:100dvh; }
+
+  #stage { position:relative; width:min(100%, calc(58dvh * 3 / 4)); aspect-ratio:3/4;
+           background:#000; overflow:hidden; flex:0 0 auto; user-select:none; -webkit-user-select:none; }
   #video, #draw { position:absolute; inset:0; width:100%; height:100%; }
+  #video { object-fit:cover; }
+  #video.mirror { transform:scaleX(-1); }
   #draw { cursor:crosshair; touch-action:none; }
-  button, input, select { margin:2px; }
+
+  .panel { width:100%; max-width:520px; display:flex; flex-direction:column; gap:6px; flex:1 1 auto; min-height:0; overflow:hidden; }
+  .row { display:flex; gap:4px; flex-wrap:wrap; justify-content:center; }
+  .grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; }
+
+  button, .btn { font-size:13px; padding:7px 4px; border:1px solid #444; background:#222; color:#eee;
+                 border-radius:6px; cursor:pointer; text-align:center; }
+  button.active { background:#c9a300; color:#000; border-color:#c9a300; }
+  input[type=color] { width:44px; height:34px; border:none; background:none; padding:0; }
+  input[type=range] { flex:1; min-width:120px; }
+  .file { display:none; }
 </style>
 </head>
 <body>
-<div>
-  <input type="file" id="file" accept="video/*">
-  <button id="cam">Câmera</button>
-  <select id="preset">
-    <option value="0">Sólido</option>
-    <option value="1">Neon</option>
-    <option value="2" selected>Glitter</option>
-    <option value="3">Arco-íris</option>
-    <option value="4">Tracejado</option>
-    <option value="5">Spray</option>
-    <option value="6">Onda</option>
-    <option value="7">Fogo</option>
-  </select>
-  <input type="color" id="color" value="#ffff00">
-  <input type="range" id="size" min="2" max="30" value="8">
-  <button data-mode="pen">Desenhar</button>
-  <button data-mode="erase">Borracha</button>
-  <button data-mode="text">Texto</button>
-  <button id="undo">Desfazer</button>
-  <button id="clear">Limpar</button>
-  <button id="save">Salvar PNG</button>
-</div>
+
 <div id="stage">
   <video id="video" autoplay muted playsinline loop></video>
-  <canvas id="draw" width="640" height="480"></canvas>
+  <canvas id="draw" width="480" height="640"></canvas>
 </div>
+
+<div class="panel">
+  <div class="row">
+    <label class="btn">Arquivo<input type="file" id="file" accept="video/*" class="file"></label>
+    <button id="cam">Câmera</button>
+    <button id="mirrorBtn">Espelhar</button>
+  </div>
+
+  <div class="grid" id="presets">
+    <button data-preset="0" class="active">Sólido</button>
+    <button data-preset="1">Neon</button>
+    <button data-preset="2">Glitter</button>
+    <button data-preset="3">Arco-íris</button>
+    <button data-preset="4">Tracejado</button>
+    <button data-preset="5">Spray</button>
+    <button data-preset="6">Onda</button>
+    <button data-preset="7">Fogo</button>
+  </div>
+
+  <div class="row">
+    <input type="color" id="color" value="#ffff00">
+    <input type="range" id="size" min="2" max="30" value="8">
+  </div>
+
+  <div class="grid">
+    <button data-mode="pen" class="active">Desenhar</button>
+    <button data-mode="erase">Borracha</button>
+    <button data-mode="text">Texto</button>
+    <button id="undo">Desfazer</button>
+    <button id="clear">Limpar</button>
+    <button id="save" style="grid-column: span 3;">Salvar PNG</button>
+  </div>
+</div>
+
 <script>
 const video = document.getElementById('video');
 const c = document.getElementById('draw');
 const ctx = c.getContext('2d');
 const colorEl = document.getElementById('color');
 const sizeEl = document.getElementById('size');
-const presetEl = document.getElementById('preset');
 
-let items = [];          // traços e textos já feitos
-let current = null;      // traço em andamento
+let items = [];       // traços e textos já feitos
+let current = null;   // traço em andamento
 let mode = 'pen';
+let preset = 0;
+let mirror = false;
 
 const pos = e => {
   const r = c.getBoundingClientRect();
@@ -76,25 +107,25 @@ function drawStroke(s, t) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.globalCompositeOperation = 'source-over';
 
-  if (pts.length === 1) {               // um clique só: ponto
+  if (pts.length === 1) {
     ctx.fillStyle = col;
     ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, w / 2, 0, Math.PI * 2); ctx.fill();
     ctx.restore(); return;
   }
 
   switch (s.preset) {
-    case 0: // Sólido
+    case 0:
       ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
       break;
 
-    case 1: // Neon
+    case 1:
       ctx.shadowColor = col; ctx.shadowBlur = w * 2;
       ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.strokeStyle = '#fff'; ctx.lineWidth = w * 0.3; tracePath(pts); ctx.stroke();
       break;
 
-    case 2: // Glitter
+    case 2:
       ctx.strokeStyle = col; ctx.lineWidth = w * 0.5; tracePath(pts); ctx.stroke();
       for (const p of pts) {
         if (Math.random() < 0.5) {
@@ -109,7 +140,7 @@ function drawStroke(s, t) {
       }
       break;
 
-    case 3: // Arco-íris
+    case 3:
       ctx.lineWidth = w;
       for (let i = 1; i < pts.length; i++) {
         ctx.strokeStyle = `hsl(${(i * 8 + t * 0.2) % 360}, 100%, 60%)`;
@@ -118,13 +149,13 @@ function drawStroke(s, t) {
       }
       break;
 
-    case 4: // Tracejado animado
+    case 4:
       ctx.setLineDash([w * 2, w * 1.5]);
       ctx.lineDashOffset = -t * 0.05;
       ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
       break;
 
-    case 5: // Spray
+    case 5:
       ctx.fillStyle = col;
       for (const p of pts) {
         for (let k = 0; k < w * 0.6; k++) {
@@ -138,7 +169,7 @@ function drawStroke(s, t) {
       }
       break;
 
-    case 6: // Onda
+    case 6:
       ctx.strokeStyle = col; ctx.lineWidth = w * 0.6;
       ctx.beginPath();
       pts.forEach((p, i) => {
@@ -150,7 +181,7 @@ function drawStroke(s, t) {
       ctx.stroke();
       break;
 
-    case 7: // Fogo
+    case 7:
       [{ c: '#ff3300', m: 1.6 }, { c: '#ff9900', m: 1.0 }, { c: '#ffff66', m: 0.45 }].forEach(layer => {
         ctx.shadowColor = '#ff6600'; ctx.shadowBlur = w;
         ctx.strokeStyle = layer.c;
@@ -183,7 +214,6 @@ function hit(it, p) {
   return it.pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < it.size + 15);
 }
 
-// Loop de renderização: redesenha tudo a cada frame, o que anima os presets
 function frame(t) {
   ctx.clearRect(0, 0, c.width, c.height);
   for (const it of items) it.type === 'text' ? drawText(it) : drawStroke(it, t);
@@ -201,7 +231,7 @@ c.addEventListener('pointerdown', e => {
     return;
   }
   if (mode === 'erase') { items = items.filter(it => !hit(it, p)); return; }
-  current = { preset: +presetEl.value, color: colorEl.value, size: +sizeEl.value, pts: [p] };
+  current = { preset, color: colorEl.value, size: +sizeEl.value, pts: [p] };
   c.setPointerCapture(e.pointerId);
 });
 
@@ -213,30 +243,66 @@ c.addEventListener('pointerup', () => {
   if (current) { items.push(current); current = null; }
 });
 
-document.querySelectorAll('[data-mode]').forEach(b =>
-  b.addEventListener('click', () => mode = b.dataset.mode));
+// Modos
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
+}));
+
+// Presets: clicar já seleciona o preset e volta para o modo desenhar
+document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+  preset = +b.dataset.preset;
+  mode = 'pen';
+  document.querySelectorAll('[data-preset]').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x.dataset.mode === 'pen'));
+}));
 
 document.getElementById('undo').onclick = () => items.pop();
 document.getElementById('clear').onclick = () => items = [];
+
+// Espelhamento: automático para câmera, com botão para alternar
+const mirrorBtn = document.getElementById('mirrorBtn');
+function setMirror(on) {
+  mirror = on;
+  video.classList.toggle('mirror', on);
+  mirrorBtn.classList.toggle('active', on);
+}
+mirrorBtn.onclick = () => setMirror(!mirror);
 
 document.getElementById('file').onchange = e => {
   video.srcObject = null;
   video.src = URL.createObjectURL(e.target.files[0]);
   video.play();
+  setMirror(false);
 };
 
 document.getElementById('cam').onclick = async () => {
   video.src = '';
-  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: true });
+  video.srcObject = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'user' }, audio: false
+  });
   video.play();
+  setMirror(true);
 };
 
+// Salvar: desenha o vídeo com o mesmo recorte e espelhamento da tela, depois os traços
 document.getElementById('save').onclick = () => {
+  const W = c.width, H = c.height;
   const out = document.createElement('canvas');
-  out.width = c.width; out.height = c.height;
+  out.width = W; out.height = H;
   const oc = out.getContext('2d');
-  oc.drawImage(video, 0, 0, out.width, out.height);
+
+  if (video.videoWidth) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const s = Math.max(W / vw, H / vh);
+    const dw = vw * s, dh = vh * s, dx = (W - dw) / 2, dy = (H - dh) / 2;
+    oc.save();
+    if (mirror) { oc.translate(W, 0); oc.scale(-1, 1); }
+    oc.drawImage(video, mirror ? W - dx - dw : dx, dy, dw, dh);
+    oc.restore();
+  }
   oc.drawImage(c, 0, 0);
+
   const a = document.createElement('a');
   a.download = 'titulo.png';
   a.href = out.toDataURL('image/png');
