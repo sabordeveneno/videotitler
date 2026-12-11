@@ -5,21 +5,33 @@
 <title>Titulador de Vídeo</title>
 <style>
   body { font-family: sans-serif; background:#111; color:#eee; margin:0; padding:12px; }
-  #stage { position:relative; width:640px; max-width:100%; aspect-ratio:4/3; background:#000; }
+  #stage { position:relative; width:640px; max-width:100%; aspect-ratio:4/3; background:#000;
+           overflow:hidden; user-select:none; -webkit-user-select:none; }
   #video, #draw { position:absolute; inset:0; width:100%; height:100%; }
-  #draw { cursor:crosshair; }
-  button, input { margin:2px; }
+  #draw { cursor:crosshair; touch-action:none; }
+  button, input, select { margin:2px; }
 </style>
 </head>
 <body>
 <div>
   <input type="file" id="file" accept="video/*">
   <button id="cam">Câmera</button>
+  <select id="preset">
+    <option value="0">Sólido</option>
+    <option value="1">Neon</option>
+    <option value="2" selected>Glitter</option>
+    <option value="3">Arco-íris</option>
+    <option value="4">Tracejado</option>
+    <option value="5">Spray</option>
+    <option value="6">Onda</option>
+    <option value="7">Fogo</option>
+  </select>
   <input type="color" id="color" value="#ffff00">
-  <input type="range" id="size" min="1" max="30" value="4">
+  <input type="range" id="size" min="2" max="30" value="8">
   <button data-mode="pen">Desenhar</button>
   <button data-mode="erase">Borracha</button>
   <button data-mode="text">Texto</button>
+  <button id="undo">Desfazer</button>
   <button id="clear">Limpar</button>
   <button id="save">Salvar PNG</button>
 </div>
@@ -33,56 +45,179 @@ const c = document.getElementById('draw');
 const ctx = c.getContext('2d');
 const colorEl = document.getElementById('color');
 const sizeEl = document.getElementById('size');
-let mode = 'pen', drawing = false, last = null;
+const presetEl = document.getElementById('preset');
 
-// Converte coordenadas do clique para a resolução interna do canvas
+let items = [];          // traços e textos já feitos
+let current = null;      // traço em andamento
+let mode = 'pen';
+
 const pos = e => {
   const r = c.getBoundingClientRect();
   return { x: (e.clientX - r.left) * c.width / r.width,
            y: (e.clientY - r.top) * c.height / r.height };
 };
 
+function tracePath(pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+}
+
+function normalAt(pts, i) {
+  const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+  return { x: -dy / len, y: dx / len };
+}
+
+function drawStroke(s, t) {
+  const pts = s.pts, w = s.size, col = s.color;
+  if (!pts.length) return;
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+
+  if (pts.length === 1) {               // um clique só: ponto
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, w / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore(); return;
+  }
+
+  switch (s.preset) {
+    case 0: // Sólido
+      ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
+      break;
+
+    case 1: // Neon
+      ctx.shadowColor = col; ctx.shadowBlur = w * 2;
+      ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = w * 0.3; tracePath(pts); ctx.stroke();
+      break;
+
+    case 2: // Glitter
+      ctx.strokeStyle = col; ctx.lineWidth = w * 0.5; tracePath(pts); ctx.stroke();
+      for (const p of pts) {
+        if (Math.random() < 0.5) {
+          const a = Math.random() * Math.PI * 2, r = Math.random() * w * 1.5;
+          const x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r, L = 2 + Math.random() * w * 0.5;
+          ctx.strokeStyle = Math.random() < 0.6 ? '#fff' : col; ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x - L, y); ctx.lineTo(x + L, y);
+          ctx.moveTo(x, y - L); ctx.lineTo(x, y + L);
+          ctx.stroke();
+        }
+      }
+      break;
+
+    case 3: // Arco-íris
+      ctx.lineWidth = w;
+      for (let i = 1; i < pts.length; i++) {
+        ctx.strokeStyle = `hsl(${(i * 8 + t * 0.2) % 360}, 100%, 60%)`;
+        ctx.beginPath(); ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+        ctx.lineTo(pts[i].x, pts[i].y); ctx.stroke();
+      }
+      break;
+
+    case 4: // Tracejado animado
+      ctx.setLineDash([w * 2, w * 1.5]);
+      ctx.lineDashOffset = -t * 0.05;
+      ctx.strokeStyle = col; ctx.lineWidth = w; tracePath(pts); ctx.stroke();
+      break;
+
+    case 5: // Spray
+      ctx.fillStyle = col;
+      for (const p of pts) {
+        for (let k = 0; k < w * 0.6; k++) {
+          if (Math.random() < 0.5) {
+            const a = Math.random() * Math.PI * 2, r = Math.random() * w * 1.2;
+            ctx.beginPath();
+            ctx.arc(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, 0.8 + Math.random(), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      break;
+
+    case 6: // Onda
+      ctx.strokeStyle = col; ctx.lineWidth = w * 0.6;
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const n = normalAt(pts, i);
+        const off = Math.sin(i * 0.4 - t * 0.01) * w * 1.2;
+        const x = p.x + n.x * off, y = p.y + n.y * off;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      break;
+
+    case 7: // Fogo
+      [{ c: '#ff3300', m: 1.6 }, { c: '#ff9900', m: 1.0 }, { c: '#ffff66', m: 0.45 }].forEach(layer => {
+        ctx.shadowColor = '#ff6600'; ctx.shadowBlur = w;
+        ctx.strokeStyle = layer.c;
+        ctx.lineWidth = w * layer.m * (0.85 + Math.random() * 0.3);
+        ctx.beginPath();
+        pts.forEach((p, i) => {
+          const jx = (Math.random() - 0.5) * w * 0.3, jy = (Math.random() - 0.5) * w * 0.3;
+          i === 0 ? ctx.moveTo(p.x + jx, p.y + jy) : ctx.lineTo(p.x + jx, p.y + jy);
+        });
+        ctx.stroke();
+      });
+      break;
+  }
+  ctx.restore();
+}
+
+function drawText(it) {
+  ctx.save();
+  ctx.font = `bold ${it.size}px monospace`;
+  ctx.lineWidth = Math.max(3, it.size / 10);
+  ctx.strokeStyle = '#000';
+  ctx.fillStyle = it.color;
+  ctx.strokeText(it.str, it.x, it.y);
+  ctx.fillText(it.str, it.x, it.y);
+  ctx.restore();
+}
+
+function hit(it, p) {
+  if (it.type === 'text') return Math.hypot(it.x - p.x, it.y - p.y) < it.size * 2;
+  return it.pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < it.size + 15);
+}
+
+// Loop de renderização: redesenha tudo a cada frame, o que anima os presets
+function frame(t) {
+  ctx.clearRect(0, 0, c.width, c.height);
+  for (const it of items) it.type === 'text' ? drawText(it) : drawStroke(it, t);
+  if (current) drawStroke(current, t);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
 c.addEventListener('pointerdown', e => {
+  e.preventDefault();
   const p = pos(e);
   if (mode === 'text') {
-    const t = prompt('Texto:');
-    if (t) {
-      const size = sizeEl.value * 6;
-      ctx.font = `bold ${size}px monospace`;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.lineWidth = Math.max(3, size / 10);
-      ctx.strokeStyle = '#000';
-      ctx.fillStyle = colorEl.value;
-      ctx.strokeText(t, p.x, p.y);
-      ctx.fillText(t, p.x, p.y);
-    }
+    const s = prompt('Texto:');
+    if (s) items.push({ type: 'text', str: s, x: p.x, y: p.y, color: colorEl.value, size: sizeEl.value * 6 });
     return;
   }
-  drawing = true;
-  last = p;
+  if (mode === 'erase') { items = items.filter(it => !hit(it, p)); return; }
+  current = { preset: +presetEl.value, color: colorEl.value, size: +sizeEl.value, pts: [p] };
+  c.setPointerCapture(e.pointerId);
 });
 
 c.addEventListener('pointermove', e => {
-  if (!drawing) return;
-  const p = pos(e);
-  ctx.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
-  ctx.strokeStyle = colorEl.value;
-  ctx.lineWidth = sizeEl.value;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(last.x, last.y);
-  ctx.lineTo(p.x, p.y);
-  ctx.stroke();
-  last = p;
+  if (current) current.pts.push(pos(e));
 });
 
-['pointerup', 'pointerleave'].forEach(ev =>
-  c.addEventListener(ev, () => drawing = false));
+c.addEventListener('pointerup', () => {
+  if (current) { items.push(current); current = null; }
+});
 
 document.querySelectorAll('[data-mode]').forEach(b =>
   b.addEventListener('click', () => mode = b.dataset.mode));
 
-document.getElementById('clear').onclick = () => ctx.clearRect(0, 0, c.width, c.height);
+document.getElementById('undo').onclick = () => items.pop();
+document.getElementById('clear').onclick = () => items = [];
 
 document.getElementById('file').onchange = e => {
   video.srcObject = null;
